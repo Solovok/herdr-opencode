@@ -1,0 +1,26 @@
+# Third-party components
+
+`herdr-opencode` is distributed under the MIT license (see LICENSE). It depends
+on separate projects that keep their own licenses:
+
+| Component | License / source |
+|---|---|
+| Herdr | see <https://herdr.dev> (installed separately) |
+| OpenCode | see <https://opencode.ai> (installed separately) |
+| python-telegram-bot | LGPL-3.0 |
+| FastAPI | MIT |
+| Uvicorn | BSD-3-Clause |
+| SQLAlchemy | MIT |
+| Alembic | MIT |
+| PostgreSQL | PostgreSQL License |
+| aiosqlite | MIT |
+| httpx | BSD-3-Clause |
+| pydantic / pydantic-settings | MIT |
+| structlog | Apache-2.0 / MIT |
+| APScheduler | MIT |
+| python-json-logger | BSD-2-Clause |
+| keyring | MIT |
+| tabulate | MIT |
+
+The authoritative license text for each dependency ships with the installed
+package. No third-party code is relicensed by this project.

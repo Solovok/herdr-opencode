@@ -1,0 +1,35 @@
+[Unit]
+Description=Herdr OpenCode Orchestrator
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=__PROJECT_ROOT__/src/orchestrator
+
+# Environment
+EnvironmentFile=__PROJECT_ROOT__/src/orchestrator/.env
+
+# Virtual environment activation and start
+ExecStart=__PROJECT_ROOT__/src/orchestrator/venv/bin/python -m app.main
+
+# Restart policy
+Restart=on-failure
+RestartSec=5s
+StartLimitBurst=5
+StartLimitIntervalSec=60
+
+# Security hardening
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=__PROJECT_ROOT__ %h/.config/herdr-opencode
+
+# Logging
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=herdr-orchestrator
+
+[Install]
+WantedBy=default.target

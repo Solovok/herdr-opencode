@@ -1,0 +1,20 @@
+id = "herdr.session"
+name = "Herdr Session"
+version = "0.1.0"
+min_herdr_version = "0.9.5"
+description = "Session status, transfer, history and deferred restore from a Herdr popup"
+platforms = ["linux", "macos"]
+
+[[actions]]
+id = "menu"
+title = "Herdr: сессия…"
+contexts = ["pane", "workspace"]
+command = ["python3", "action_open.py"]
+
+[[panes]]
+id = "menu"
+title = "Herdr"
+placement = "popup"
+width = "80%"
+height = "70%"
+command = ["python3", "menu.py"]

@@ -1,0 +1,18 @@
+[Unit]
+Description=OpenCode HTTP API bridge for the orchestrator
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+Environment="OPENCODE_BIND_PORT=49374"
+Environment="OPENCODE_UPSTREAM_HOST=127.0.0.1"
+Environment="OPENCODE_UPSTREAM_PORT=49374"
+ExecStart=/usr/bin/python3 %h/Документы/FreeLance/herdr-opencode/scripts/opencode_bridge.py
+Restart=always
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=default.target

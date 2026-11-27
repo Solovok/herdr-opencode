@@ -1,0 +1,111 @@
+# Default configuration template for Herdr Telegram Gateway
+# Copy to ~/.config/herdr-gateway/config.yaml and customize
+
+telegram:
+  # Bot token from @BotFather
+  # Use {file:filename} to load from file (relative to config directory)
+  bot_token: "{file:telegram-bot.token}"
+
+  # Optional HTTP/SOCKS proxy for api.telegram.org. Useful where Telegram is
+  # blocked by the ISP. The proxy applies only to Telegram traffic, not to the
+  # orchestrator API.
+  # proxy: "http://127.0.0.1:3128"
+
+  webhook:
+    enabled: false
+    url: "https://gateway.example.com/telegram-webhook"
+    # Generate: openssl rand -hex 32 > ~/.config/herdr-gateway/telegram-webhook.secret
+    # {file:...} is resolved relative to ~/.config/herdr-gateway/
+    secret_token: ""
+    max_connections: 40
+    allowed_updates:
+      - message
+      - callback_query
+      - forum_topic_created
+      - forum_topic_edited
+      - forum_topic_closed
+      - forum_topic_reopened
+    drop_pending_updates: false
+    listen_host: "127.0.0.1"
+    listen_port: 8443
+    cert_path: null
+    key_path: null
+
+  # Telegram user IDs allowed to use bot
+  whitelist_user_ids:
+    - 553380716  # Costa
+
+  # Optional: chat IDs allowed to use bot (empty = any chat of allowed users)
+  whitelist_chat_ids: []
+
+  rate_limit:
+    requests_per_minute: 30
+    burst: 10
+
+  # Forum-topic transport. Disabled until the supergroup is configured.
+  forum:
+    enabled: false
+    chat_id: null
+    general_thread_id: 1
+    pin_panel: true
+
+orchestrator:
+  # Use Tailscale IP for prod, localhost for dev
+  api_url: "http://localhost:8000"
+  # api_url: "http://100.64.0.1:8000"  # Tailscale
+  timeout: 30
+  retry:
+    max_attempts: 3
+    backoff_factor: 2.0
+
+stt:
+  # Local faster-whisper on the gateway host or a remote STT router.
+  enabled: false
+  backend: "local"                # or "remote"
+  local_url: "http://127.0.0.1:9005"
+  remote_url: "http://192.0.2.20:9000"
+  language: "ru"
+  transcriber: "faster_whisper"
+  timeout: 60
+  max_file_mb: 20
+
+notifications:
+  enabled: true
+  types:
+    budget_alert: true
+    quota_exhausted: true
+    session_waiting: true
+    session_completed: true
+    session_failed: true
+    session_transferred: true
+  throttle_seconds: 300
+
+event_polling:
+  enabled: true
+  interval_seconds: 2
+  batch_size: 100
+
+logging:
+  level: "INFO"
+  format: "json"
+  file: "/var/log/herdr/gateway.log"
+  redact_secrets: true
+
+state:
+  storage: "sqlite"
+  db_path: "~/.local/share/herdr-gateway/state.db"
+
+ui:
+  timezone: "Europe/Moscow"
+  language: "ru"
+  date_format: "%d.%m.%Y %H:%M"
+
+history:
+  # Archive now, restore automatically when the target machine appears.
+  # Set to false to keep deferred sessions in history until restored manually.
+  auto_restore: true
+
+artifacts:
+  enabled: true
+  path: "~/SharedArtifacts"
+  max_history: 10

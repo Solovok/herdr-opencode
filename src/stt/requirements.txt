@@ -1,0 +1,6 @@
+fastapi>=0.110
+uvicorn[standard]>=0.29
+python-multipart>=0.0.9
+faster-whisper>=1.0.3
+# av>=16 removed the metadata_errors argument used by faster-whisper 1.2.x
+av<16

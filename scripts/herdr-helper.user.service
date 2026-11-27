@@ -1,0 +1,17 @@
+[Unit]
+Description=Herdr machine helper (panes and filesystem)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+Environment=MACHINE_HELPER_PORT=49375
+Environment=MACHINE_HELPER_TOKEN_FILE=%h/.config/herdr-helper/token
+ExecStart=/usr/bin/python3 %h/Документы/FreeLance/herdr-opencode/src/machine_helper/app.py
+Restart=always
+RestartSec=3
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=default.target

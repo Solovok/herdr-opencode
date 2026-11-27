@@ -1,0 +1,20 @@
+[Unit]
+Description=Herdr Telegram Gateway
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/herdr-opencode/src
+User=user
+Environment="PYTHONPATH=/opt/herdr-opencode/src"
+ExecStart=/opt/herdr-opencode/src/gateway/venv/bin/uvicorn gateway.bot:app --host 127.0.0.1 --port 8443 --log-level info
+Restart=on-failure
+RestartSec=5s
+
+# Security
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

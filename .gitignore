@@ -1,0 +1,28 @@
+# Local state, secrets and build artefacts
+.env
+.env.*
+!.env.example
+config.local.yaml
+config.yaml
+*.db
+*.db-*
+*.sqlite
+*.log
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+node_modules/
+dist/
+build/
+
+# Editor/OS
+.DS_Store
+.idea/
+.vscode/
+
+# Generated data
+data/
+state/
