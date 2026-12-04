@@ -75,6 +75,16 @@
 - budget soft/hard, quota exhausted
 - session failed/transferred/completed
 
+**Голос с часов (voice ingress)**
+- `POST /audio` принимает raw WAV от часов: `Authorization: Bearer <token>`,
+  `Idempotency-Key: <uuid>`, тело — PCM mono 16 kHz 16 bit, до 2 МБ.
+- Файл сохраняется в `voice/`, ответ 200 отдаётся сразу; распознавание и
+  отправка в сессию идут в фоне (после рестарта незавершённые повторяются).
+- Транскрипт уходит в `voice_ingress.session_id` как обычное сообщение
+  (`request_id=voice:<uuid>`), агент отвечает в сессию.
+- `GET /audio/{uuid}` — статус, транскрипт и задел под `reply_text`.
+- Включается секцией `voice_ingress` в конфиге; токен — отдельный для часов.
+
 **Файлы**
 - документ или фото, отправленные в тему, скачиваются из Telegram и уходят в
   оркестратор; он кладёт файл в инбокс сессии, а в промпт добавляется

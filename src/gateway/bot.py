@@ -1,11 +1,14 @@
 """Telegram bot initialization and main application."""
 
 import asyncio
+import hashlib
 import hmac
+import uuid
 from contextlib import asynccontextmanager
 from typing import AsyncGenerator
 
 from fastapi import FastAPI, Request, Response
+from fastapi.responses import JSONResponse
 from telegram import Update
 from telegram.error import NetworkError, TimedOut
 from telegram.ext import (
@@ -27,6 +30,7 @@ from .topics.store import TopicStore
 from .streaming import StreamManager
 from .webhook import WebhookProcessor
 from .watchdog import PendingUpdatesWatchdog, TelegramWatchdog
+from .voice_ingress import VoiceIngressError, VoiceIngressService, parse_wav
 
 logger = get_logger(__name__)
 
@@ -63,6 +67,7 @@ stream_manager: StreamManager | None = None
 webhook_processor: WebhookProcessor | None = None
 telegram_watchdog: TelegramWatchdog | None = None
 pending_updates_watchdog: PendingUpdatesWatchdog | None = None
+voice_service: VoiceIngressService | None = None
 
 
 async def initialize_bot_with_retry(
@@ -186,7 +191,7 @@ def build_telegram_requests(config: Config) -> tuple[HTTPXRequest, HTTPXRequest]
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     """FastAPI lifespan context manager."""
-    global app_config, bot_app, orchestrator_client, db_instance_ref, event_poller, topic_store, forum_service, stream_manager, webhook_processor, telegram_watchdog, pending_updates_watchdog
+    global app_config, bot_app, orchestrator_client, db_instance_ref, event_poller, topic_store, forum_service, stream_manager, webhook_processor, telegram_watchdog, pending_updates_watchdog, voice_service
 
     telegram_watchdog = None
     pending_updates_watchdog = None
@@ -241,6 +246,20 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     except Exception as e:
         logger.error("orchestrator_connection_failed", error=str(e))
         # Continue anyway — может быть временная проблема
+
+    # Watch voice ingress: durable inbox + background transcription into one
+    # session.  Only enabled when a token and a target session are configured.
+    voice_service = None
+    if app_config.voice_ingress.enabled:
+        voice_service = VoiceIngressService(
+            db_instance_ref, app_config, orchestrator_client
+        )
+        await voice_service.resume()
+        logger.info(
+            "voice_ingress_enabled",
+            session_id=app_config.voice_ingress.session_id,
+            store_dir=str(voice_service.store_dir),
+        )
 
     # Initialize Telegram bot.  The two pools are deliberately separate: the
     # long-poll connection must not compete with message delivery, and neither
@@ -458,6 +477,107 @@ async def telegram_webhook(request: Request) -> Response:
         return Response(status_code=500)
 
     return Response(status_code=200)
+
+
+def _voice_authorized(request: Request) -> bool:
+    cfg = app_config
+    if not cfg or not cfg.voice_ingress.enabled:
+        return False
+    token = cfg.voice_ingress.token or ""
+    header = request.headers.get("authorization", "")
+    return (
+        bool(token)
+        and header.startswith("Bearer ")
+        and hmac.compare_digest(header[7:], token)
+    )
+
+
+@app.post("/audio")
+async def voice_audio(request: Request) -> Response:
+    """Accept a watch voice message: raw WAV, bearer token, Idempotency-Key.
+
+    Returns 200 as soon as the message is stored durably; transcription and
+    delivery to the session happen in the background.
+    """
+    cfg = app_config
+    if not cfg or not cfg.voice_ingress.enabled or voice_service is None:
+        return JSONResponse({"ok": False, "error": "disabled"}, status_code=404)
+    if not _voice_authorized(request):
+        logger.warning("voice_ingress_unauthorized")
+        return JSONResponse({"ok": False, "error": "unauthorized"}, status_code=401)
+
+    key = (request.headers.get("idempotency-key") or "").strip()
+    try:
+        uuid.UUID(key)
+    except (ValueError, AttributeError):
+        return JSONResponse(
+            {"ok": False, "error": "invalid idempotency key"}, status_code=400
+        )
+
+    data = await request.body()
+    if not data:
+        return JSONResponse({"ok": False, "error": "empty body"}, status_code=400)
+    if len(data) > cfg.voice_ingress.max_bytes:
+        return JSONResponse({"ok": False, "error": "too large"}, status_code=413)
+
+    try:
+        duration = parse_wav(
+            data,
+            min_seconds=cfg.voice_ingress.min_seconds,
+            max_seconds=cfg.voice_ingress.max_seconds,
+        )
+    except VoiceIngressError as exc:
+        logger.warning(
+            "voice_ingress_invalid", voice_id=key, error=str(exc)
+        )
+        return JSONResponse(
+            {"ok": False, "error": str(exc)}, status_code=exc.status
+        )
+
+    sha256 = hashlib.sha256(data).hexdigest()
+    try:
+        result = await voice_service.accept(key, data, sha256, duration)
+    except Exception as exc:  # noqa: BLE001
+        logger.error(
+            "voice_ingress_store_failed", voice_id=key, error=str(exc)
+        )
+        return JSONResponse(
+            {"ok": False, "error": "store failed"}, status_code=503
+        )
+
+    if result == "conflict":
+        return JSONResponse(
+            {"ok": False, "error": "idempotency key reused with other audio"},
+            status_code=409,
+        )
+    return JSONResponse(
+        {"ok": True, "duplicate": result == "duplicate"}, status_code=200
+    )
+
+
+@app.get("/audio/{voice_id}")
+async def voice_audio_status(voice_id: str, request: Request) -> Response:
+    """Status/transcript of an accepted voice message (reply path foundation)."""
+    if not _voice_authorized(request):
+        return JSONResponse({"ok": False}, status_code=401)
+    if voice_service is None:
+        return JSONResponse({"ok": False}, status_code=404)
+    row = await voice_service.get(voice_id)
+    if row is None:
+        return JSONResponse(
+            {"ok": False, "error": "not found"}, status_code=404
+        )
+    return JSONResponse(
+        {
+            "ok": True,
+            "id": row.id,
+            "status": row.status,
+            "duration": row.duration,
+            "transcript": row.transcript,
+            "reply_text": row.reply_text,
+            "error": row.error,
+        }
+    )
 
 
 @app.get("/health")

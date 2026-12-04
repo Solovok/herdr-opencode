@@ -27,6 +27,7 @@ from .models import (  # noqa: E402
     TopicState,
     TopicStatus,
     InteractiveMessage,
+    VoiceMessage,
 )
 
 

@@ -3,7 +3,7 @@
 from datetime import datetime
 from typing import Optional
 
-from sqlalchemy import String, Integer, DateTime, Boolean, JSON, Text, func, UniqueConstraint
+from sqlalchemy import String, Integer, DateTime, Boolean, JSON, Text, func, UniqueConstraint, Float
 from sqlalchemy.orm import Mapped, mapped_column
 
 from . import Base
@@ -183,4 +183,31 @@ class InteractiveMessage(Base):
     )
     resolved_at: Mapped[Optional[datetime]] = mapped_column(
         DateTime, nullable=True
+    )
+
+
+class VoiceMessage(Base):
+    """Accepted voice message from the watch ingress."""
+
+    __tablename__ = "voice_messages"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    size: Mapped[int] = mapped_column(Integer, nullable=False)
+    duration: Mapped[float] = mapped_column(Float, nullable=False)
+    session_id: Mapped[str] = mapped_column(String(100), nullable=False, index=True)
+    status: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="accepted", index=True
+    )
+    transcript: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    reply_text: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime, nullable=False, server_default=func.current_timestamp()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime,
+        nullable=False,
+        server_default=func.current_timestamp(),
+        onupdate=func.current_timestamp(),
     )

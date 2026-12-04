@@ -69,6 +69,18 @@ stt:
   timeout: 60
   max_file_mb: 20
 
+voice_ingress:
+  # HTTP ingress for the Solovok watch voice agent (raw WAV, bearer token).
+  enabled: false
+  token: "change-me"
+  session_id: "sess-..."          # where transcripts are delivered
+  source: "solovok-watch"
+  max_bytes: 2000000
+  max_seconds: 61
+  min_seconds: 0.2
+  store_dir: null                 # null -> <state.db dir>/voice
+  reply_channel: "session"        # future: text / voice
+
 notifications:
   enabled: true
   types:

@@ -142,6 +142,29 @@ class SttConfig(BaseSettings):
         return self.local_url
 
 
+class VoiceIngressConfig(BaseSettings):
+    """HTTP ingress for the Solovok watch voice agent.
+
+    The watch posts raw 16 kHz mono PCM WAV with a bearer token and an
+    ``Idempotency-Key``.  The message is transcribed with the same STT service
+    as Telegram voice messages and delivered to one logical session.
+    """
+
+    enabled: bool = False
+    token: Optional[str] = None
+    session_id: Optional[str] = None
+    source: str = "solovok-watch"
+    max_bytes: int = 2_000_000
+    max_seconds: float = 61.0
+    min_seconds: float = 0.2
+    # None -> <state.db directory>/voice
+    store_dir: Optional[str] = None
+    # Where the answer should go later: "session" now; "text" / "voice" later.
+    reply_channel: str = "session"
+
+    model_config = SettingsConfigDict(extra="forbid")
+
+
 class NotificationsConfig(BaseSettings):
     """Notifications configuration."""
 
@@ -250,6 +273,7 @@ class Config(BaseSettings):
     telegram: TelegramConfig
     orchestrator: OrchestratorConfig = Field(default_factory=OrchestratorConfig)
     stt: SttConfig = Field(default_factory=SttConfig)
+    voice_ingress: VoiceIngressConfig = Field(default_factory=VoiceIngressConfig)
     notifications: NotificationsConfig = Field(default_factory=NotificationsConfig)
     history: HistoryConfig = Field(default_factory=HistoryConfig)
     streaming: StreamingConfig = Field(default_factory=StreamingConfig)
