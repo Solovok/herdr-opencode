@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from gateway.config import VoiceIngressConfig, VoiceTargetConfig
 from gateway.db import Database
 from gateway.db.models import VoiceMessage
 from gateway.voice_ingress import (
@@ -44,12 +45,13 @@ def make_wav(
     return b"RIFF" + len(body).to_bytes(4, "little") + body
 
 
-def make_config(tmp_path):
+def make_config(tmp_path, *, targets=None):
     return SimpleNamespace(
-        voice_ingress=SimpleNamespace(
+        voice_ingress=VoiceIngressConfig(
             enabled=True,
             token="secret",
-            session_id=SESSION_ID,
+            session_id=None if targets else SESSION_ID,
+            targets=targets or [],
             source="test",
             max_bytes=2_000_000,
             max_seconds=61.0,
@@ -119,11 +121,12 @@ async def test_accept_is_idempotent(tmp_path):
     wav = make_wav(1)
     sha = "a" * 64
 
-    assert await service.accept("id-1", wav, sha, 1.0) == "accepted"
-    assert await service.accept("id-1", wav, sha, 1.0) == "duplicate"
-    assert await service.accept("id-1", b"other", "b" * 64, 1.0) == "conflict"
+    assert await service.accept("id-1", wav, sha, 1.0, session_id=SESSION_ID) == "accepted"
+    assert await service.accept("id-1", wav, sha, 1.0, session_id=SESSION_ID) == "duplicate"
+    assert await service.accept("id-1", b"other", "b" * 64, 1.0, session_id=SESSION_ID) == "conflict"
 
     assert (service.store_dir / "id-1.wav").read_bytes() == wav
+    await service.close()
     await db.close()
 
 
@@ -141,7 +144,7 @@ async def test_processing_sends_transcript_to_session(tmp_path, monkeypatch):
 
     monkeypatch.setattr("gateway.voice_ingress.SttClient", FakeStt)
 
-    await service.accept("id-2", make_wav(1), "c" * 64, 1.0)
+    await service.accept("id-2", make_wav(1), "c" * 64, 1.0, session_id=SESSION_ID)
     row = await wait_status(db, "id-2", "completed")
 
     assert row.transcript == "привет, это тест"
@@ -173,7 +176,7 @@ async def test_processing_posts_transcript_notice(tmp_path, monkeypatch):
 
     monkeypatch.setattr("gateway.voice_ingress.SttClient", FakeStt)
 
-    await service.accept("id-5", make_wav(1), "f" * 64, 1.0)
+    await service.accept("id-5", make_wav(1), "f" * 64, 1.0, session_id=SESSION_ID)
     await wait_status(db, "id-5", "completed")
 
     assert notices == [(SESSION_ID, "текст для чата")]
@@ -196,7 +199,7 @@ async def test_notice_failure_does_not_fail_message(tmp_path, monkeypatch):
 
     monkeypatch.setattr("gateway.voice_ingress.SttClient", FakeStt)
 
-    await service.accept("id-6", make_wav(1), "a1" * 32, 1.0)
+    await service.accept("id-6", make_wav(1), "a1" * 32, 1.0, session_id=SESSION_ID)
     row = await wait_status(db, "id-6", "completed")
     assert row.transcript == "всё равно доставлено"
     await db.close()
@@ -215,7 +218,7 @@ async def test_processing_marks_failure(tmp_path, monkeypatch):
 
     monkeypatch.setattr("gateway.voice_ingress.SttClient", FailingStt)
 
-    await service.accept("id-3", make_wav(1), "d" * 64, 1.0)
+    await service.accept("id-3", make_wav(1), "d" * 64, 1.0, session_id=SESSION_ID)
     row = await wait_status(db, "id-3", "failed")
 
     assert "stt is down" in (row.error or "")
@@ -252,4 +255,66 @@ async def test_resume_requeues_pending(tmp_path, monkeypatch):
     await service.resume()
     row = await wait_status(db, "id-4", "completed")
     assert row.transcript == "после рестарта"
+    await db.close()
+
+
+@pytest.mark.asyncio
+async def test_single_legacy_target(tmp_path):
+    service, db, _ = await make_service(tmp_path)
+
+    assert service.targets_payload() == {
+        "default": "default",
+        "targets": [{"id": "default", "label": "Агент"}],
+    }
+    assert service.resolve_target(None) == SESSION_ID
+    await db.close()
+
+
+@pytest.mark.asyncio
+async def test_multiple_targets_and_unknown(tmp_path):
+    config = make_config(
+        tmp_path,
+        targets=[
+            VoiceTargetConfig(id="psycho", label="Психо", session_id="sess-1"),
+            VoiceTargetConfig(id="work", label="Работа", session_id="sess-2"),
+        ],
+    )
+    db = Database(":memory:")
+    await db.create_tables()
+    service = VoiceIngressService(db, config, AsyncMock())
+
+    assert service.targets_payload()["default"] == "psycho"
+    assert service.resolve_target("work") == "sess-2"
+    assert service.resolve_target(None) == "sess-1"
+    with pytest.raises(VoiceIngressError, match="Неизвестный"):
+        service.resolve_target("nope")
+    await db.close()
+
+
+@pytest.mark.asyncio
+async def test_attach_reply_to_latest_completed(tmp_path, monkeypatch):
+    service, db, orchestrator = await make_service(tmp_path)
+
+    class FakeStt:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def transcribe(self, audio, **kwargs):
+            return "вопрос"
+
+    monkeypatch.setattr("gateway.voice_ingress.SttClient", FakeStt)
+
+    await service.accept("id-7", make_wav(1), "77" * 32, 1.0, session_id=SESSION_ID)
+    await wait_status(db, "id-7", "completed")
+
+    await service.attach_reply(SESSION_ID, "ответ агента")
+    async with db.get_session() as session:
+        row = await session.get(VoiceMessage, "id-7")
+    assert row.reply_text == "ответ агента"
+
+    # A second answer must not overwrite the attached one.
+    await service.attach_reply(SESSION_ID, "другой ответ")
+    async with db.get_session() as session:
+        row = await session.get(VoiceMessage, "id-7")
+    assert row.reply_text == "ответ агента"
     await db.close()

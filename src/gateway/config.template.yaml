@@ -73,7 +73,13 @@ voice_ingress:
   # HTTP ingress for the Solovok watch voice agent (raw WAV, bearer token).
   enabled: false
   token: "change-me"
-  session_id: "sess-..."          # where transcripts are delivered
+  session_id: "sess-..."          # legacy single destination
+  # Selectable destinations. One -> send immediately, several -> picker.
+  targets:
+    - id: "default"
+      label: "Агент"
+      session_id: "sess-..."
+  default_target: "default"
   source: "solovok-watch"
   max_bytes: 2000000
   max_seconds: 61

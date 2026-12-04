@@ -413,6 +413,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
             forum_service=forum_service,
             topic_store=topic_store,
             stream_manager=stream_manager,
+            voice_service=voice_service,
         )
         await event_poller.start()
         logger.info("event_poller_started")
@@ -435,6 +436,9 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 
     if event_poller:
         await event_poller.stop()
+
+    if voice_service:
+        await voice_service.close()
 
     if webhook_processor:
         await webhook_processor.stop()
@@ -564,8 +568,20 @@ async def voice_audio(request: Request) -> Response:
         )
 
     sha256 = hashlib.sha256(data).hexdigest()
+    target = request.query_params.get("target") or request.headers.get(
+        "x-voice-target"
+    )
     try:
-        result = await voice_service.accept(key, data, sha256, duration)
+        session_id = voice_service.resolve_target(target)
+    except VoiceIngressError as exc:
+        return JSONResponse(
+            {"ok": False, "error": str(exc)}, status_code=exc.status
+        )
+
+    try:
+        result = await voice_service.accept(
+            key, data, sha256, duration, session_id=session_id
+        )
     except Exception as exc:  # noqa: BLE001
         logger.error(
             "voice_ingress_store_failed", voice_id=key, error=str(exc)
@@ -582,6 +598,16 @@ async def voice_audio(request: Request) -> Response:
     return JSONResponse(
         {"ok": True, "duplicate": result == "duplicate"}, status_code=200
     )
+
+
+@app.get("/audio/targets")
+async def voice_targets(request: Request) -> Response:
+    """Selectable destinations for the watch (labels only)."""
+    if not _voice_authorized(request):
+        return JSONResponse({"ok": False}, status_code=401)
+    if voice_service is None:
+        return JSONResponse({"ok": False}, status_code=503)
+    return JSONResponse({"ok": True, **voice_service.targets_payload()})
 
 
 @app.get("/audio/{voice_id}")

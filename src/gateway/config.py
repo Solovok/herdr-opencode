@@ -142,6 +142,25 @@ class SttConfig(BaseSettings):
         return self.local_url
 
 
+class ServerConfig(BaseSettings):
+    """HTTP bind address for the gateway (uvicorn)."""
+
+    host: str = "127.0.0.1"
+    port: int = 8443
+
+    model_config = SettingsConfigDict(extra="forbid")
+
+
+class VoiceTargetConfig(BaseSettings):
+    """One selectable destination for watch voice messages."""
+
+    id: str
+    label: str
+    session_id: str
+
+    model_config = SettingsConfigDict(extra="forbid")
+
+
 class VoiceIngressConfig(BaseSettings):
     """HTTP ingress for the Solovok watch voice agent.
 
@@ -152,7 +171,12 @@ class VoiceIngressConfig(BaseSettings):
 
     enabled: bool = False
     token: Optional[str] = None
+    # Legacy single destination; used when ``targets`` is empty.
     session_id: Optional[str] = None
+    # Selectable destinations. One -> send immediately, several -> the watch
+    # shows a picker after recording.
+    targets: list[VoiceTargetConfig] = Field(default_factory=list)
+    default_target: Optional[str] = None
     source: str = "solovok-watch"
     max_bytes: int = 2_000_000
     max_seconds: float = 61.0
@@ -163,6 +187,17 @@ class VoiceIngressConfig(BaseSettings):
     reply_channel: str = "session"
 
     model_config = SettingsConfigDict(extra="forbid")
+
+    def resolved_targets(self) -> list[VoiceTargetConfig]:
+        if self.targets:
+            return list(self.targets)
+        if self.session_id:
+            return [
+                VoiceTargetConfig(
+                    id="default", label="Агент", session_id=self.session_id
+                )
+            ]
+        return []
 
 
 class NotificationsConfig(BaseSettings):
@@ -271,6 +306,7 @@ class Config(BaseSettings):
     """Gateway configuration."""
 
     telegram: TelegramConfig
+    server: ServerConfig = Field(default_factory=ServerConfig)
     orchestrator: OrchestratorConfig = Field(default_factory=OrchestratorConfig)
     stt: SttConfig = Field(default_factory=SttConfig)
     voice_ingress: VoiceIngressConfig = Field(default_factory=VoiceIngressConfig)

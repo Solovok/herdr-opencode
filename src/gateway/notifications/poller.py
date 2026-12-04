@@ -90,6 +90,7 @@ class EventPoller:
         forum_service=None,
         topic_store=None,
         stream_manager=None,
+        voice_service=None,
     ):
         self.orchestrator = orchestrator
         self.bot_app = bot_app
@@ -98,6 +99,7 @@ class EventPoller:
         self.forum_service = forum_service
         self.topic_store = topic_store
         self.stream_manager = stream_manager
+        self.voice_service = voice_service
         self.interactive_store = InteractiveMessageStore(db)
         self.notification_sender = NotificationSender(
             bot_app,
@@ -377,6 +379,7 @@ class EventPoller:
                         if delivered:
                             await self.forum_service.finish_working(session_id)
                             await self._send_answer_notice(session_id, runtime_id)
+                            await self._attach_voice_reply(session_id, text)
                             return
                         if self.stream_manager.is_active(session_id):
                             await self.stream_manager.abort(session_id)
@@ -392,6 +395,7 @@ class EventPoller:
                     )
                 if role == "assistant":
                     await self.forum_service.finish_working(session_id)
+                    await self._attach_voice_reply(session_id, text)
                 return
 
         async with self.db.get_session() as db:
@@ -456,6 +460,21 @@ class EventPoller:
                     session_id=session_id,
                     error=str(exc),
                 )
+
+    async def _attach_voice_reply(
+        self, session_id: str, text: str
+    ) -> None:
+        """Give the watch the first answer to its voice message."""
+        if self.voice_service is None or not (text or "").strip():
+            return
+        try:
+            await self.voice_service.attach_reply(session_id, text)
+        except Exception as exc:  # noqa: BLE001 - reply capture is best effort
+            logger.warning(
+                "voice_reply_attach_failed",
+                session_id=session_id,
+                error=str(exc),
+            )
 
     async def _send_answer_notice(
         self, session_id: str, runtime_id: Optional[str]

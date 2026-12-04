@@ -12,6 +12,7 @@ import asyncio
 import hashlib
 import os
 import time
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Awaitable, Callable, Optional
 
@@ -107,6 +108,8 @@ class VoiceIngressService:
         self.orchestrator = orchestrator
         self.on_transcript = on_transcript
         self.ingress = config.voice_ingress
+        self.targets = self.ingress.resolved_targets()
+        self.default_target = self._pick_default()
         base = self.ingress.store_dir
         if not base:
             base = str(Path(config.state.db_path).expanduser().parent / "voice")
@@ -114,6 +117,33 @@ class VoiceIngressService:
         self.store_dir.mkdir(parents=True, exist_ok=True)
         self._tasks: set[asyncio.Task] = set()
         self._locks: dict[str, asyncio.Lock] = {}
+
+    def _pick_default(self) -> str:
+        wanted = self.ingress.default_target
+        if wanted and any(item.id == wanted for item in self.targets):
+            return wanted
+        return self.targets[0].id if self.targets else ""
+
+    def targets_payload(self) -> dict:
+        """Labels only: session ids must not leak to the watch."""
+        return {
+            "default": self.default_target,
+            "targets": [
+                {"id": item.id, "label": item.label} for item in self.targets
+            ],
+        }
+
+    def resolve_target(self, target_id: Optional[str]) -> str:
+        """Return the session id for a target, or the default one."""
+        if not self.targets:
+            raise VoiceIngressError(
+                "Voice ingress has no targets configured.", 503
+            )
+        wanted = (target_id or self.default_target or "").strip()
+        for item in self.targets:
+            if item.id == wanted:
+                return item.session_id
+        raise VoiceIngressError(f"Неизвестный адресат: {wanted}")
 
     # ------------------------------------------------------------------
     # Ingress
@@ -123,7 +153,13 @@ class VoiceIngressService:
         return self.store_dir / f"{voice_id}.wav"
 
     async def accept(
-        self, voice_id: str, data: bytes, sha256: str, duration: float
+        self,
+        voice_id: str,
+        data: bytes,
+        sha256: str,
+        duration: float,
+        *,
+        session_id: str,
     ) -> str:
         """Store a new message; return accepted / duplicate / conflict."""
         async with self.db.get_session() as session:
@@ -142,7 +178,7 @@ class VoiceIngressService:
                     sha256=sha256,
                     size=len(data),
                     duration=duration,
-                    session_id=self.ingress.session_id or "",
+                    session_id=session_id,
                     status="accepted",
                 )
             )
@@ -158,9 +194,53 @@ class VoiceIngressService:
         )
         return "accepted"
 
+    async def close(self) -> None:
+        """Cancel background work (shutdown and tests)."""
+        tasks = list(self._tasks)
+        for task in tasks:
+            task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+        self._tasks.clear()
+
     async def get(self, voice_id: str) -> Optional[VoiceMessage]:
         async with self.db.get_session() as session:
             return await session.get(VoiceMessage, voice_id)
+
+    async def attach_reply(self, session_id: str, text: str) -> None:
+        """Attach the first assistant answer to the latest pending voice message.
+
+        The orchestrator does not return the answer from ``send_message``, so
+        the answer is matched by session and arrival order.  Only the latest
+        completed message without a reply, and only for a short window, is
+        eligible.
+        """
+        if not (text or "").strip():
+            return
+        cutoff = datetime.utcnow() - timedelta(minutes=15)
+        async with self.db.get_session() as session:
+            result = await session.execute(
+                select(VoiceMessage)
+                .where(
+                    VoiceMessage.session_id == session_id,
+                    VoiceMessage.status == "completed",
+                    VoiceMessage.reply_text.is_(None),
+                    VoiceMessage.updated_at >= cutoff,
+                )
+                .order_by(VoiceMessage.created_at.desc())
+                .limit(1)
+            )
+            row = result.scalar_one_or_none()
+            if row is None:
+                return
+            row.reply_text = text
+            await session.commit()
+            logger.info(
+                "voice_reply_attached",
+                voice_id=row.id,
+                session_id=session_id,
+                chars=len(text),
+            )
 
     async def resume(self) -> None:
         """Requeue messages that were accepted but never finished."""
