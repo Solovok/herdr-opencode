@@ -188,6 +188,32 @@ def build_telegram_requests(config: Config) -> tuple[HTTPXRequest, HTTPXRequest]
     return api_request, updates_request
 
 
+async def post_voice_transcript(session_id: str, text: str) -> None:
+    """Show the watch transcript in the session topic as a normal message."""
+    forum = forum_service
+    if forum is None:
+        return
+    remaining = (text or "").strip()
+    if not remaining:
+        return
+
+    prefix = "🎤 Голосовое сообщение (расшифровка):"
+    chunks: list[str] = []
+    while len(remaining) > 3900:
+        cut = remaining.rfind(" ", 0, 3900)
+        if cut < 2000:
+            cut = 3900
+        chunks.append(remaining[:cut].strip())
+        remaining = remaining[cut:].strip()
+    if remaining:
+        chunks.append(remaining)
+
+    total = len(chunks)
+    for index, chunk in enumerate(chunks, start=1):
+        label = prefix if total == 1 else f"{prefix} ({index}/{total})"
+        await forum.send(session_id, f"{label}\n{chunk}")
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     """FastAPI lifespan context manager."""
@@ -252,7 +278,10 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     voice_service = None
     if app_config.voice_ingress.enabled:
         voice_service = VoiceIngressService(
-            db_instance_ref, app_config, orchestrator_client
+            db_instance_ref,
+            app_config,
+            orchestrator_client,
+            on_transcript=post_voice_transcript,
         )
         await voice_service.resume()
         logger.info(

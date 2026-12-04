@@ -13,7 +13,7 @@ import hashlib
 import os
 import time
 from pathlib import Path
-from typing import Optional
+from typing import Awaitable, Callable, Optional
 
 from sqlalchemy import select
 
@@ -100,10 +100,12 @@ class VoiceIngressService:
         db: Database,
         config: Config,
         orchestrator: OrchestratorClient,
+        on_transcript: Optional[Callable[[str, str], Awaitable[None]]] = None,
     ):
         self.db = db
         self.config = config
         self.orchestrator = orchestrator
+        self.on_transcript = on_transcript
         self.ingress = config.voice_ingress
         base = self.ingress.store_dir
         if not base:
@@ -226,6 +228,17 @@ class VoiceIngressService:
                         row.transcript = text
                         row.error = None
                         await session.commit()
+
+                if self.on_transcript is not None:
+                    try:
+                        await self.on_transcript(session_id, text)
+                    except Exception as exc:  # noqa: BLE001 - notice is best effort
+                        logger.warning(
+                            "voice_transcript_notice_failed",
+                            voice_id=voice_id,
+                            session_id=session_id,
+                            error=str(exc),
+                        )
                 logger.info(
                     "voice_ingress_completed",
                     voice_id=voice_id,

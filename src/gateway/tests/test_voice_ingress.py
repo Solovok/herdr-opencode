@@ -67,11 +67,13 @@ def make_config(tmp_path):
     )
 
 
-async def make_service(tmp_path):
+async def make_service(tmp_path, on_transcript=None):
     db = Database(":memory:")
     await db.create_tables()
     orchestrator = AsyncMock()
-    service = VoiceIngressService(db, make_config(tmp_path), orchestrator)
+    service = VoiceIngressService(
+        db, make_config(tmp_path), orchestrator, on_transcript=on_transcript
+    )
     return service, db, orchestrator
 
 
@@ -148,6 +150,55 @@ async def test_processing_sends_transcript_to_session(tmp_path, monkeypatch):
     assert kwargs["request_id"] == "voice:id-2"
     assert kwargs["actor"] == "voice"
     assert "привет, это тест" in orchestrator.send_message.await_args.args[1]
+    await db.close()
+
+
+@pytest.mark.asyncio
+async def test_processing_posts_transcript_notice(tmp_path, monkeypatch):
+    notices = []
+
+    async def on_transcript(session_id, text):
+        notices.append((session_id, text))
+
+    service, db, _ = await make_service(
+        tmp_path, on_transcript=on_transcript
+    )
+
+    class FakeStt:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def transcribe(self, audio, **kwargs):
+            return "текст для чата"
+
+    monkeypatch.setattr("gateway.voice_ingress.SttClient", FakeStt)
+
+    await service.accept("id-5", make_wav(1), "f" * 64, 1.0)
+    await wait_status(db, "id-5", "completed")
+
+    assert notices == [(SESSION_ID, "текст для чата")]
+    await db.close()
+
+
+@pytest.mark.asyncio
+async def test_notice_failure_does_not_fail_message(tmp_path, monkeypatch):
+    async def broken(session_id, text):
+        raise RuntimeError("telegram is down")
+
+    service, db, _ = await make_service(tmp_path, on_transcript=broken)
+
+    class FakeStt:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def transcribe(self, audio, **kwargs):
+            return "всё равно доставлено"
+
+    monkeypatch.setattr("gateway.voice_ingress.SttClient", FakeStt)
+
+    await service.accept("id-6", make_wav(1), "a1" * 32, 1.0)
+    row = await wait_status(db, "id-6", "completed")
+    assert row.transcript == "всё равно доставлено"
     await db.close()
 
 
